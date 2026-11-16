@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Markdown } from "./Markdown";
-import { IconCopy, IconCheck, IconRefresh, IconVolume, IconVolumeOff, IconFolder } from "./Icons";
+import { IconCopy, IconCheck, IconRefresh, IconVolume, IconVolumeOff } from "./Icons";
 import type { UiMessage } from "@/lib/types";
 
 /* word + char count helper */
@@ -98,7 +98,6 @@ export function MessageBubble({
   };
 
   const { words, chars } = countWords(message.content);
-  const codeBlocks = (message.content.match(/```/g) || []).length / 2;
 
   return (
     <motion.div

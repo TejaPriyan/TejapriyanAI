@@ -249,19 +249,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${inter.variable} ${instrument.variable} ${jetbrains.variable}`}
     >
       <head>
-        {/* Favicon & App Icons for Google Search & Browsers */}
-        <link rel="icon" href="/favicon.ico" sizes="any" />
-        <link rel="icon" href="/icon-48.png" type="image/png" sizes="48x48" />
-        <link rel="icon" href="/icon-96.png" type="image/png" sizes="96x96" />
-        <link rel="icon" href="/icon-144.png" type="image/png" sizes="144x144" />
-        <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
-        <link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512" />
-        <link rel="apple-touch-icon" href="/apple-icon.png" sizes="180x180" />
-
-        {/* Google Search Console Ownership Verification */}
-        <meta name="google-site-verification" content="2af4e1ed3191321d" />
-        <meta name="google-site-verification" content="87bb3bc53ec346d2" />
-
         {/* Generative Engine Optimization (GEO) & Geographic Tags */}
         <meta name="geo.region" content="IN" />
         <meta name="geo.placename" content="Global" />

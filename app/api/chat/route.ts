@@ -12,12 +12,15 @@ import { prisma } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { getSessionUserId } from "@/lib/session";
 import {
+  HISTORY_WINDOW,
+  validateChatRequestBody,
+} from "@/lib/chatValidation";
+import {
   streamChatCompletion,
   generateTitle,
   hasAnyProviderConfigured,
   AllProvidersFailedError,
   type ChatMessage,
-  type EffortLevel,
 } from "@/lib/modelRouter";
 
 export const runtime = "nodejs";
@@ -46,51 +49,29 @@ Ollama serves on port 11434 automatically. Refresh this page and I'll pick it up
 
 Add \`GROQ_API_KEY\` or \`GOOGLE_API_KEY\` to your \`.env\` file and restart. Both are free and need no credit card — see the README for links.`;
 
-/** How many past messages feed the model, per effort tier. */
-const HISTORY_WINDOW: Record<EffortLevel, number> = {
-  fast: 30,
-  think: 50,
-  max: 80,
-  ultra: 80,
-};
-
-const MAX_TEXT_CHARS = 32_000;
-/** 4 MB file → ~5.33 MB base64 + data-URL overhead; 6.5M chars is a safe ceiling. */
-const MAX_IMAGE_CHARS = 6_500_000;
-const IMAGE_DATA_URL = /^data:image\/(png|jpe?g|webp|gif);base64,/;
-
 function sse(event: string, data: unknown) {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
 export async function POST(req: NextRequest) {
-  const {
-    chatId,
-    message,
-    image,
-    effort = "fast",
-    regenerate = false,
-    history: clientHistory,
-  } = await req.json().catch(() => ({}));
-
   /* ---------------------------- auth ----------------------------------- */
   const userId = getSessionUserId(req);
   if (!userId) return new Response("Unauthorized", { status: 401 });
 
   /* -------------------------- validation ------------------------------- */
-  const text = typeof message === "string" ? message : "";
-  // Regenerate requests carry no new message — the last user turn is replayed.
-  if (!regenerate && !text.trim() && !image) {
-    return new Response("Empty message", { status: 400 });
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return new Response("Invalid JSON body", { status: 400 });
   }
-  if (text.length > MAX_TEXT_CHARS) {
-    return new Response("Message too long (max 32,000 characters)", { status: 413 });
+
+  const parsed = validateChatRequestBody(rawBody);
+  if (!parsed.ok) {
+    return new Response(parsed.error, { status: parsed.status });
   }
-  if (image) {
-    if (typeof image !== "string" || !IMAGE_DATA_URL.test(image) || image.length > MAX_IMAGE_CHARS) {
-      return new Response("Invalid or oversized image", { status: 413 });
-    }
-  }
+
+  const { chatId, text, image, effort, regenerate, clientHistory } = parsed.data;
 
   /* -------------------------- rate limit -------------------------------- */
   const limit = checkRateLimit(userId);
@@ -104,12 +85,13 @@ export async function POST(req: NextRequest) {
   }
 
   /* ---------------------- resolve / create the chat --------------------- */
-  if (chatId !== undefined && (typeof chatId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(chatId))) {
-    return new Response("Invalid chat id", { status: 400 });
-  }
   let activeChatId: string;
   try {
-    await prisma.user.upsert({ where: { id: userId }, create: { id: userId, name: "Friend" }, update: {} });
+    await prisma.user.upsert({
+      where: { id: userId },
+      create: { id: userId, name: "Friend" },
+      update: {},
+    });
     let chat = chatId ? await prisma.chat.findUnique({ where: { id: chatId } }) : null;
     if (chat && chat.userId !== userId) return new Response("Chat not found", { status: 404 });
     if (!chat) chat = await prisma.chat.create({ data: { id: chatId || undefined, userId } });
@@ -150,33 +132,29 @@ export async function POST(req: NextRequest) {
     const recent = await prisma.message.findMany({
       where: { chatId: activeChatId },
       orderBy: { createdAt: "desc" },
-      take: HISTORY_WINDOW[effort as EffortLevel] ?? 30,
+      take: HISTORY_WINDOW[effort],
     });
     history = recent.reverse();
   } catch {
-    // If DB is offline or read-only on serverless, fallback to client-supplied history
+    // If DB is offline or read-only on serverless, fallback to validated client-supplied history
     history = [];
   }
 
   // Resilient memory: If DB history is empty or fewer turns than clientHistory,
-  // utilize clientHistory (crucial for serverless environments with read-only SQLite)
-  if (Array.isArray(clientHistory) && clientHistory.length > 0 && clientHistory.length >= history.length) {
-    const sanitized = clientHistory
-      .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-      .map((m) => ({
-        role: m.role as string,
-        content: m.content as string,
-        imageData: typeof m.imageData === "string" ? m.imageData : null,
-      }));
-    if (sanitized.length > 0) {
-      history = sanitized.slice(-(HISTORY_WINDOW[effort as EffortLevel] ?? 30));
-    }
+  // utilize sanitized clientHistory (crucial for serverless environments with cold /tmp SQLite)
+  if (clientHistory.length > 0 && clientHistory.length >= history.length) {
+    history = clientHistory;
   }
 
   // Ensure current user turn is at the end of history if not already present
   if (!regenerate && (text || image)) {
     const last = history[history.length - 1];
-    if (!last || last.role !== "user" || last.content !== text) {
+    if (
+      !last ||
+      last.role !== "user" ||
+      last.content !== text ||
+      (last.imageData ?? null) !== (image ?? null)
+    ) {
       history.push({ role: "user", content: text, imageData: image ?? null });
     }
   }
@@ -248,7 +226,7 @@ export async function POST(req: NextRequest) {
       try {
         const tokens = await streamChatCompletion(
           modelMessages,
-          effort as EffortLevel,
+          effort,
           req.signal
         );
         for await (const t of tokens) {

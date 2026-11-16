@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import type { EffortLevel } from "@/lib/types";
+import { isValidImageDataUrl } from "@/lib/chatValidation";
 import {
   IconSend, IconStop, IconImage, IconClose, IconMic,
   IconZap,
@@ -28,7 +29,7 @@ async function compressImage(file: File, maxDim = 1200, quality = 0.85): Promise
     fr.onerror = reject;
     fr.onload = () => {
       const rawUrl = String(fr.result);
-      if (file.type === "image/svg+xml" || file.size < 80 * 1024) {
+      if (file.type === "image/gif" || (file.size < 80 * 1024 && isValidImageDataUrl(rawUrl))) {
         resolve(rawUrl);
         return;
       }
@@ -95,15 +96,18 @@ export function Composer({
   }, [text]);
 
   const readFile = useCallback(async (file: File) => {
-    if (!file.type.startsWith("image/")) return setNotice("Only image files are supported.");
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
+      return setNotice("Only PNG, JPEG, WebP, or GIF image files are supported.");
+    }
     if (file.size > MAX_IMAGE_BYTES) return setNotice("Image is too large (max 4 MB).");
     try {
       const compressed = await compressImage(file);
+      if (!isValidImageDataUrl(compressed)) {
+        return setNotice("Unsupported or oversized image. Try a PNG, JPEG, WebP, or GIF under 4 MB.");
+      }
       setImage(compressed);
     } catch {
-      const fr = new FileReader();
-      fr.onload = () => setImage(String(fr.result));
-      fr.readAsDataURL(file);
+      return setNotice("Could not process image file.");
     }
   }, []);
 

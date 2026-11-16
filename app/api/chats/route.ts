@@ -1,5 +1,5 @@
-// GET  /api/chats       → chat list for the sidebar (optional ?q= search)
-// POST /api/chats       → create an empty chat
+// GET  /api/chats -> chat list for the sidebar (optional ?q= search)
+// POST /api/chats -> create an empty chat
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSessionUserId } from "@/lib/session";
@@ -32,8 +32,8 @@ export async function GET(req: NextRequest) {
     });
     return NextResponse.json({ chats });
   } catch (err) {
-    console.warn("[/api/chats GET] DB query failed, returning empty list:", err);
-    return NextResponse.json({ chats: [] });
+    console.error("[/api/chats GET] DB query failed:", err);
+    return NextResponse.json({ error: "Conversation storage unavailable" }, { status: 503 });
   }
 }
 
@@ -42,15 +42,15 @@ export async function POST(req: NextRequest) {
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    let user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      user = await prisma.user.create({ data: { id: userId, name: "Friend" } }).catch(() => null);
-    }
+    await prisma.user.upsert({
+      where: { id: userId },
+      create: { id: userId, name: "Friend" },
+      update: {},
+    });
     const chat = await prisma.chat.create({ data: { userId } });
     return NextResponse.json({ chat: { id: chat.id, title: chat.title, updatedAt: chat.updatedAt } });
   } catch (err) {
-    console.warn("[/api/chats POST] DB write failed, returning ephemeral chat id:", err);
-    const fallbackId = `chat_${Date.now()}`;
-    return NextResponse.json({ chat: { id: fallbackId, title: "New chat", updatedAt: new Date() } });
+    console.error("[/api/chats POST] DB write failed:", err);
+    return NextResponse.json({ error: "Conversation storage unavailable" }, { status: 503 });
   }
 }

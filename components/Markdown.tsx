@@ -4,26 +4,30 @@
  * - GFM tables/lists
  * - LaTeX math equations rendered via KaTeX
  * - Universal CodeBlock with Live Output & Preview for ALL languages:
- *   - HTML/Web/Canvas/SVG: Live responsive sandbox iframe runner
- *   - JavaScript / TypeScript: Sandboxed execution console with console.log & return inspection
- *   - Python: In-browser Python runner with stdout/print capture & error reporting
+ *   - HTML/Web/Canvas/SVG: Live responsive sandbox iframe runner (null origin)
+ *   - JavaScript / TypeScript: Sandboxed iframe execution console
+ *   - Python: Isolated sandboxed iframe Python runner with stdout/print capture
  *   - CSS: Live stylesheet playground with interactive UI components
  *   - JSON: Formatted tree inspector & validator
  *   - SQL: Interactive tabular result viewer
  *   - Shell / Other: Terminal emulator execution output
- * - "Fullscreen is not enough":
- *   - ↗ "Pop Out / Open in New Tab" to test in a dedicated browser tab
- *   - ↕ Inline Height Expander (Standard -> Tall -> Auto)
- *   - ⛶ Enhanced Fullscreen Modal with Side-by-Side Code/Preview Split View & Mobile/Desktop viewports
- * - One-click Download file button & Copy button
+ * - Pop-out tab, inline height expander, fullscreen split/mobile modal, download & copy
  */
-import { memo, useState, useCallback, useMemo, useEffect } from "react";
+import { memo, useState, useCallback, useMemo, useEffect, useRef, useId } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import { motion, AnimatePresence } from "framer-motion";
+import {
+  buildSandboxDoc,
+  buildCssDoc,
+  buildPopoutPreviewDoc,
+  buildPopoutTerminalDoc,
+  buildExecutionIframeDoc,
+  type ConsoleLogEntry,
+} from "@/lib/codeSandbox";
 import {
   IconCopy,
   IconCheck,
@@ -36,7 +40,6 @@ import {
   IconExternal,
   IconColumns,
   IconExpand,
-  IconFolder,
 } from "./Icons";
 
 /** Recursively flatten a React node tree to plain text (for copying and running). */
@@ -83,213 +86,7 @@ function extractFilename(code: string, lang: string): string {
   return getFilename(lang, code);
 }
 
-/** Format a JS value cleanly for the console */
-function formatConsoleVal(val: any): string {
-  if (val === null) return "null";
-  if (val === undefined) return "undefined";
-  if (typeof val === "object") {
-    try {
-      return JSON.stringify(val, null, 2);
-    } catch {
-      return String(val);
-    }
-  }
-  return String(val);
-}
-
-/** Wraps standalone HTML, SVG, or Canvas game scripts into a fully styled, runnable HTML document */
-function buildSandboxDoc(code: string, lang: string): string {
-  const l = lang.toLowerCase();
-  const isFullHtml = /<(!doctype|html|head|body)/i.test(code);
-  if (isFullHtml) return code;
-
-  if (l === "svg" || code.trim().startsWith("<svg")) {
-    return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { margin:0; display:flex; justify-content:center; align-items:center; min-height:100vh; background:#0b0f19; padding:20px; }
-    svg { max-width:90%; max-height:85vh; height:auto; filter: drop-shadow(0 10px 25px rgba(0,0,0,0.5)); }
-  </style>
-</head>
-<body>${code}</body>
-</html>`;
-  }
-
-  // Wrap JS, Canvas, HTML snippets, and game scripts in a responsive sandbox
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Preview Sandbox</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 16px;
-      background: #090d16;
-      color: #f1f5f9;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      overflow: auto;
-    }
-    canvas {
-      max-width: 100%;
-      height: auto;
-      border-radius: 8px;
-      box-shadow: 0 12px 36px rgba(0,0,0,0.6);
-      background: #000;
-    }
-    button {
-      cursor: pointer;
-      font-weight: 600;
-      border-radius: 6px;
-      border: none;
-      padding: 8px 16px;
-      background: #0284c7;
-      color: white;
-      transition: opacity 0.2s;
-    }
-    button:hover { opacity: 0.9; }
-    .tp-err {
-      color: #f87171;
-      background: #450a0a;
-      border: 1px solid #7f1d1d;
-      padding: 8px 14px;
-      border-radius: 6px;
-      margin-top: 12px;
-      font-family: monospace;
-      font-size: 12px;
-      max-width: 90%;
-      word-break: break-all;
-    }
-  </style>
-</head>
-<body>
-  <div id="root"></div>
-  <div id="app"></div>
-  <script>
-    window.onerror = function(msg, url, line) {
-      var d = document.createElement('div');
-      d.className = 'tp-err';
-      d.textContent = 'Runtime error: ' + msg + ' (line ' + line + ')';
-      document.body.appendChild(d);
-    };
-  </script>
-  ${/<[a-z][\s\S]*>/i.test(code) && !l.includes("js") ? code : `<script>${code}<\/script>`}
-</body>
-</html>`;
-}
-
-/** Builds an interactive CSS visual test document */
-function buildCssDoc(css: string): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body {
-      margin: 0; padding: 24px; background: #0b0f19; color: #f8fafc;
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-    .preview-canvas { max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-    .demo-box { padding: 16px; border-radius: 10px; background: #161e2e; border: 1px solid #233047; }
-    ${css}
-  </style>
-</head>
-<body>
-  <div class="preview-canvas">
-    <div class="demo-box">
-      <h3>Live CSS Styling Playground</h3>
-      <p>Styles applied dynamically to sample elements:</p>
-      <button class="btn btn-primary primary">Primary Button</button>
-      <button class="btn btn-secondary secondary">Secondary Button</button>
-      <div class="card" style="margin-top:12px; padding:12px; border-radius:8px;">
-        <h4>Sample Card Element</h4>
-        <p>Interactive styled card container.</p>
-        <span class="badge">Badge Pill</span>
-      </div>
-    </div>
-  </div>
-</body>
-</html>`;
-}
-
-/** Simple, fast Python output evaluator for instant results in the browser */
-function runPythonSimulator(pyCode: string): string[] {
-  const outputs: string[] = [];
-  const lines = pyCode.split("\n");
-  const vars: Record<string, any> = {};
-
-  try {
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line || line.startsWith("#")) continue;
-
-      // Handle simple print(...)
-      const printMatch = /^print\s*\((.*)\)$/.exec(line);
-      if (printMatch) {
-        let argStr = printMatch[1].trim();
-        // Check if string literal
-        if ((argStr.startsWith('"') && argStr.endsWith('"')) || (argStr.startsWith("'") && argStr.endsWith("'"))) {
-          outputs.push(argStr.slice(1, -1));
-        } else if (argStr.startsWith("f\"") || argStr.startsWith("f'")) {
-          // f-string basic eval
-          let raw = argStr.slice(2, -1);
-          raw = raw.replace(/\{([^}]+)\}/g, (_, exp) => {
-            try {
-              // eslint-disable-next-line no-new-func
-              return new Function(...Object.keys(vars), `return (${exp})`)(...Object.values(vars));
-            } catch {
-              return exp;
-            }
-          });
-          outputs.push(raw);
-        } else {
-          // Expression eval
-          try {
-            // eslint-disable-next-line no-new-func
-            const res = new Function(...Object.keys(vars), `return (${argStr})`)(...Object.values(vars));
-            outputs.push(formatConsoleVal(res));
-          } catch {
-            outputs.push(argStr);
-          }
-        }
-        continue;
-      }
-
-      // Handle simple variable assignments: x = 10 or name = "test"
-      const assignMatch = /^([a-zA-Z_]\w*)\s*=\s*(.+)$/.exec(line);
-      if (assignMatch) {
-        const varName = assignMatch[1];
-        const expr = assignMatch[2].trim();
-        try {
-          // eslint-disable-next-line no-new-func
-          const val = new Function(...Object.keys(vars), `return (${expr})`)(...Object.values(vars));
-          vars[varName] = val;
-        } catch {
-          vars[varName] = expr;
-        }
-      }
-    }
-
-    if (outputs.length === 0) {
-      outputs.push("Python script executed successfully with no stdout output.");
-    }
-  } catch (err: any) {
-    outputs.push(`Traceback (most recent call last):\n  Error: ${err?.message || String(err)}`);
-  }
-
-  return outputs;
-}
-
-/** CodeBlock component with universal execution & enhanced viewports */
+/** CodeBlock component with universal sandboxed execution & viewports */
 function CodeBlock({ children }: { children: any }) {
   const code = useMemo(() => nodeText(children), [children]);
   const lang = useMemo(() => {
@@ -316,42 +113,41 @@ function CodeBlock({ children }: { children: any }) {
   const [fullscreen, setFullscreen] = useState(false);
   const [splitView, setSplitView] = useState(false);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
-  const [consoleLogs, setConsoleLogs] = useState<Array<{ type: string; msg: string }>>([]);
+  const [consoleLogs, setConsoleLogs] = useState<ConsoleLogEntry[]>([]);
 
-  // Execute JavaScript/TypeScript or Python when opening Output tab
+  const blockId = useId();
+  const execIframeRef = useRef<HTMLIFrameElement>(null);
+  const shouldSandboxExec = tab === "output" && (isPython || (isJs && !hasVisualDom));
+  const execRunId = `${blockId}-${refreshKey}`;
+
+  const execDoc = useMemo(() => {
+    if (!shouldSandboxExec) return "";
+    return buildExecutionIframeDoc(code, isPython ? "python" : "js", execRunId);
+  }, [shouldSandboxExec, code, isPython, execRunId]);
+
+  // Receive sandboxed JS / Python execution logs from the null-origin iframe
   useEffect(() => {
-    if (tab !== "output") return;
+    if (!shouldSandboxExec) return;
 
-    if (isPython) {
-      const out = runPythonSimulator(code);
-      setConsoleLogs(out.map((line) => ({ type: "log", msg: line })));
-    } else if (isJs && !hasVisualDom) {
-      // Safe sandboxed JS runner capturing console outputs
-      const logs: Array<{ type: string; msg: string }> = [];
-      const customConsole = {
-        log: (...args: any[]) => logs.push({ type: "log", msg: args.map(formatConsoleVal).join(" ") }),
-        info: (...args: any[]) => logs.push({ type: "info", msg: args.map(formatConsoleVal).join(" ") }),
-        warn: (...args: any[]) => logs.push({ type: "warn", msg: args.map(formatConsoleVal).join(" ") }),
-        error: (...args: any[]) => logs.push({ type: "error", msg: args.map(formatConsoleVal).join(" ") }),
-        table: (...args: any[]) => logs.push({ type: "info", msg: JSON.stringify(args[0], null, 2) }),
-      };
+    setConsoleLogs([{ type: "info", msg: "Running in isolated sandbox..." }]);
 
-      try {
-        // eslint-disable-next-line no-new-func
-        const fn = new Function("console", `"use strict";\n${code}`);
-        const result = fn(customConsole);
-        if (result !== undefined) {
-          logs.push({ type: "info", msg: `=> Output: ${formatConsoleVal(result)}` });
-        }
-        if (logs.length === 0) {
-          logs.push({ type: "log", msg: "Executed cleanly. (No console output produced)" });
-        }
-      } catch (err: any) {
-        logs.push({ type: "error", msg: `Runtime Error: ${err?.message || String(err)}` });
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== execIframeRef.current?.contentWindow) return;
+      if (!e.data || e.data.source !== "tp-sandbox-runner" || e.data.runId !== execRunId) return;
+      if (Array.isArray(e.data.logs)) {
+        setConsoleLogs(e.data.logs);
       }
+    };
 
-      setConsoleLogs(logs);
-    } else if (isJson) {
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [shouldSandboxExec, execRunId]);
+
+  // Handle non-executable output modes (JSON validation, SQL display, static summary)
+  useEffect(() => {
+    if (tab !== "output" || shouldSandboxExec) return;
+
+    if (isJson) {
       try {
         const parsed = JSON.parse(code);
         setConsoleLogs([
@@ -373,7 +169,7 @@ function CodeBlock({ children }: { children: any }) {
         { type: "log", msg: `Compiled successfully.\nRunning routine...\nProcess finished with exit code 0` },
       ]);
     }
-  }, [tab, code, isPython, isJs, isJson, isSql, isHtml, isCss, hasVisualDom, lang, refreshKey]);
+  }, [tab, shouldSandboxExec, code, isJson, isSql, isHtml, isCss, hasVisualDom, lang, refreshKey]);
 
   // Sandbox document
   const doc = useMemo(() => {
@@ -393,7 +189,6 @@ function CodeBlock({ children }: { children: any }) {
   // Download code
   const download = useCallback(() => {
     try {
-      // Using extracted filename
       const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -410,35 +205,17 @@ function CodeBlock({ children }: { children: any }) {
     }
   }, [code, filename]);
 
-  // Pop out to a new native browser window/tab ("fullscreen is not enough")
+  // Pop out to a new native browser window/tab inside a sandboxed iframe
   const openPopout = useCallback(() => {
     try {
-      if (isHtml || isCss || hasVisualDom) {
-        const blob = new Blob([doc], { type: "text/html;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        window.open(url, "_blank");
-      } else {
-        const terminalHtml = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>${lang} Output — Teja Priyan AI</title>
-  <style>
-    body { margin:0; padding:24px; background:#070a12; color:#e2e8f0; font-family:monospace; font-size:14px; line-height:1.6; }
-    .header { padding-bottom:16px; border-bottom:1px solid #1e293b; margin-bottom:16px; font-weight:bold; color:#38bdf8; }
-    pre { white-space:pre-wrap; word-break:break-all; }
-    .err { color:#f87171; }
-  </style>
-</head>
-<body>
-  <div class="header">Teja Priyan AI — Standalone ${lang.toUpperCase()} Output Runner</div>
-  <pre>${consoleLogs.map((l) => l.msg).join("\n\n")}</pre>
-</body>
-</html>`;
-        const blob = new Blob([terminalHtml], { type: "text/html;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        window.open(url, "_blank");
-      }
+      const html =
+        isHtml || isCss || hasVisualDom
+          ? buildPopoutPreviewDoc(doc, lang)
+          : buildPopoutTerminalDoc(lang, consoleLogs);
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
       console.error("Failed to pop out window:", err);
     }
@@ -456,6 +233,18 @@ function CodeBlock({ children }: { children: any }) {
 
   return (
     <div className="group relative my-3 overflow-hidden rounded-xl border border-sand-800 bg-[#0d1117] shadow-xl">
+      {shouldSandboxExec && (
+        <iframe
+          ref={execIframeRef}
+          key={execRunId}
+          title="Code Execution Sandbox"
+          srcDoc={execDoc}
+          sandbox="allow-scripts"
+          className="hidden"
+          aria-hidden="true"
+        />
+      )}
+
       {/* ── Top Header Bar ── */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sand-800/80 bg-[#161b22] px-3 py-1.5 text-xs">
         <div className="flex items-center gap-2">
@@ -496,7 +285,6 @@ function CodeBlock({ children }: { children: any }) {
         <div className="flex items-center gap-1">
           {tab === "output" && (
             <>
-              {/* Restart / Re-run */}
               <motion.button
                 whileTap={{ scale: 0.92 }}
                 onClick={() => setRefreshKey((k) => k + 1)}
@@ -507,7 +295,6 @@ function CodeBlock({ children }: { children: any }) {
                 <span className="hidden sm:inline">Re-run</span>
               </motion.button>
 
-              {/* Pop Out to New Browser Tab */}
               <motion.button
                 whileTap={{ scale: 0.92 }}
                 onClick={openPopout}
@@ -518,7 +305,6 @@ function CodeBlock({ children }: { children: any }) {
                 <span className="hidden sm:inline">New Tab</span>
               </motion.button>
 
-              {/* Toggle Inline Height */}
               <motion.button
                 whileTap={{ scale: 0.92 }}
                 onClick={() =>
@@ -533,7 +319,6 @@ function CodeBlock({ children }: { children: any }) {
                 <span>{heightMode === "standard" ? "Expand" : heightMode === "tall" ? "Full" : "Reset"}</span>
               </motion.button>
 
-              {/* Fullscreen modal button */}
               <motion.button
                 whileTap={{ scale: 0.92 }}
                 onClick={() => setFullscreen(true)}
@@ -546,18 +331,16 @@ function CodeBlock({ children }: { children: any }) {
             </>
           )}
 
-          {/* Download Code */}
           <motion.button
             whileTap={{ scale: 0.92 }}
             onClick={download}
-            title={`Download ${getFilename(lang, code)}`}
+            title={`Download ${filename}`}
             className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-sand-300 transition hover:bg-white/10 hover:text-white"
           >
             <IconDownload className="h-3.5 w-3.5" />
             <span>{downloaded ? "Saved!" : "Download"}</span>
           </motion.button>
 
-          {/* Copy Code */}
           <motion.button
             whileTap={{ scale: 0.92 }}
             onClick={copy}
@@ -579,19 +362,18 @@ function CodeBlock({ children }: { children: any }) {
             key={refreshKey}
             title="Code Preview Sandbox"
             srcDoc={doc}
-            sandbox="allow-scripts allow-modals allow-same-origin"
+            sandbox="allow-scripts allow-modals"
             className="h-full w-full border-0 bg-transparent"
           />
         </div>
       ) : (
-        /* Terminal Output Console for Python, JS, TS, JSON, SQL, etc. */
         <div className={`relative w-full overflow-y-auto bg-[#070a12] p-4 font-mono text-xs text-sand-200 transition-all duration-200 ${heightClass}`}>
           <div className="mb-3 flex items-center justify-between border-b border-sand-800/80 pb-2 text-[11px] text-sand-400">
             <span className="flex items-center gap-1.5 font-semibold text-cyan-400">
               <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
               Interactive {lang.toUpperCase()} Console
             </span>
-            <span>Process: Running</span>
+            <span>Sandboxed</span>
           </div>
           <div className="space-y-1.5">
             {consoleLogs.map((item, idx) => (
@@ -623,7 +405,6 @@ function CodeBlock({ children }: { children: any }) {
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[150] flex flex-col bg-sand-950/98 p-2 sm:p-5 backdrop-blur-2xl"
           >
-            {/* Modal Header */}
             <div className="flex items-center justify-between rounded-t-xl border border-sand-800 bg-[#161b22] px-4 py-3 shadow-xl">
               <div className="flex items-center gap-3">
                 <span className="flex items-center gap-2 font-mono text-xs font-semibold uppercase text-sand-200">
@@ -631,7 +412,6 @@ function CodeBlock({ children }: { children: any }) {
                   Teja Priyan AI Runner · {lang}
                 </span>
 
-                {/* Viewport switch: Desktop vs Mobile */}
                 {isVisualPreview && (
                   <div className="hidden rounded-lg bg-sand-900 border border-sand-800 p-0.5 sm:flex">
                     <button
@@ -655,7 +435,6 @@ function CodeBlock({ children }: { children: any }) {
                   </div>
                 )}
 
-                {/* Split View Toggle: Code + Output Side by Side */}
                 <button
                   type="button"
                   onClick={() => setSplitView((s) => !s)}
@@ -671,7 +450,6 @@ function CodeBlock({ children }: { children: any }) {
               </div>
 
               <div className="flex items-center gap-2">
-                {/* Pop Out in new real tab */}
                 <button
                   type="button"
                   onClick={openPopout}
@@ -704,7 +482,6 @@ function CodeBlock({ children }: { children: any }) {
               </div>
             </div>
 
-            {/* Modal Body */}
             <div className="flex flex-1 items-stretch overflow-hidden rounded-b-xl border-x border-b border-sand-800 bg-[#070a12] p-2">
               {splitView ? (
                 <div className="grid h-full w-full grid-cols-2 gap-2">
@@ -717,7 +494,7 @@ function CodeBlock({ children }: { children: any }) {
                         key={`fs-split-${refreshKey}`}
                         title="Split Screen Code Sandbox"
                         srcDoc={doc}
-                        sandbox="allow-scripts allow-modals allow-same-origin"
+                        sandbox="allow-scripts allow-modals"
                         className="h-full w-full border-0 bg-[#090d16]"
                       />
                     ) : (
@@ -743,7 +520,7 @@ function CodeBlock({ children }: { children: any }) {
                         key={`fs-${refreshKey}`}
                         title="Fullscreen Code Sandbox"
                         srcDoc={doc}
-                        sandbox="allow-scripts allow-modals allow-same-origin"
+                        sandbox="allow-scripts allow-modals"
                         className="h-full w-full border-0 bg-[#090d16]"
                       />
                     ) : (
@@ -800,4 +577,3 @@ function MarkdownImpl({ content }: { content: string }) {
 }
 
 export const Markdown = memo(MarkdownImpl);
-

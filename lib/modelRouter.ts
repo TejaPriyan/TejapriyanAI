@@ -6,7 +6,13 @@
  * edit it (or MODEL_ROUTES_JSON in env) without touching any other file.
  */
 
-export type EffortLevel = "fast" | "think" | "max" | "ultra";
+import {
+  type EffortLevel,
+  isValidEffort,
+  isValidImageDataUrl,
+} from "./chatValidation";
+
+export type { EffortLevel };
 
 export type ChatMessage = {
   role: "system" | "user" | "assistant";
@@ -161,7 +167,11 @@ function loadRoutes(): ModelRoute[] {
   const raw = process.env.MODEL_ROUTES_JSON;
   if (raw) {
     try {
-      return (JSON.parse(raw) as ModelRoute[]).sort((a, b) => a.rank - b.rank);
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return (parsed as ModelRoute[]).sort((a, b) => a.rank - b.rank);
+      }
+      console.warn("[modelRouter] MODEL_ROUTES_JSON must be a JSON array, using defaults");
     } catch {
       console.warn("[modelRouter] MODEL_ROUTES_JSON invalid, using defaults");
     }
@@ -205,7 +215,14 @@ const EFFORT_PROFILES: Record<
     guidance:
       "ACTIVE COGNITIVE MODE: ULTRA.\n- Absolute Priority: Maximum cognitive depth, mathematical proofs, complex systems architecture, exhaustive analytical rigor.\n- Style: Highest-quality reasoning, mathematical precision, deep algorithmic derivations.\n- Provide complete end-to-end architectures and codebases with zero omission or premature truncation.",
   },
-};;
+};
+
+function getEffortProfile(effort: EffortLevel) {
+  if (!isValidEffort(effort)) {
+    throw new RangeError(`Invalid effort level: ${String(effort)}`);
+  }
+  return EFFORT_PROFILES[effort];
+}
 
 const PERSONA = `You are Teja Priyan AI, an advanced, highly intelligent, versatile, and professional AI companion.
 
@@ -246,7 +263,7 @@ const PERSONA = `You are Teja Priyan AI, an advanced, highly intelligent, versat
 - For mathematics, format clean LaTeX equations using standard $...$ for inline or $$...$$ for block equations with precise, rigorous working.`;
 
 function systemPrompt(effort: EffortLevel) {
-  return `${PERSONA}\n\n${EFFORT_PROFILES[effort].guidance}`;
+  return `${PERSONA}\n\n${getEffortProfile(effort).guidance}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -263,7 +280,7 @@ function toOpenAIMessages(messages: ChatMessage[], effort: EffortLevel) {
   const out: any[] = [{ role: "system", content: systemPrompt(effort) }];
   for (const m of messages) {
     if (m.role === "system") continue;
-    if (m.image) {
+    if (m.image && isValidImageDataUrl(m.image)) {
       out.push({
         role: m.role,
         content: [
@@ -394,11 +411,13 @@ type BodyTweak = (
 /** Shared implementation for every OpenAI-compatible endpoint. */
 function openAICompatible(
   baseUrl: string,
-  extraHeaders: Record<string, string> = {},
+  extraHeaders: Record<string, string> | (() => Record<string, string>) = {},
   tweakBody?: BodyTweak
 ): StreamFn {
   return async (route, messages, effort, signal) => {
-    const p = EFFORT_PROFILES[effort];
+    const p = getEffortProfile(effort);
+    const resolvedHeaders =
+      typeof extraHeaders === "function" ? extraHeaders() : extraHeaders;
     const base: Record<string, unknown> = {
       model: route.model,
       messages: toOpenAIMessages(messages, effort),
@@ -412,7 +431,7 @@ function openAICompatible(
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${process.env[route.keyEnv]}`,
-        ...extraHeaders,
+        ...resolvedHeaders,
       },
       body: JSON.stringify(tweakBody ? tweakBody(base, route, effort) : base),
     });
@@ -465,12 +484,20 @@ const streamGroq = openAICompatible(
       : body
 );
 
+export function getOpenRouterReferer(): string {
+  return (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.APP_URL ||
+    "http://localhost:3000"
+  );
+}
+
 const streamOpenRouter = openAICompatible(
   "https://openrouter.ai/api/v1",
-  {
-    "HTTP-Referer": process.env.APP_URL || "http://localhost:3000",
+  () => ({
+    "HTTP-Referer": getOpenRouterReferer(),
     "X-Title": "Teja Priyan AI",
-  },
+  }),
   (body, _route, effort) => {
     const tweaked: Record<string, unknown> = { ...body };
     // Tailored reasoning parameters per effort tier for OpenRouter
@@ -491,7 +518,7 @@ const streamHuggingFace = openAICompatible("https://router.huggingface.co/v1");
 
 /** Google Gemini — native multimodal, streamGenerateContent with SSE. */
 const streamGoogle: StreamFn = async (route, messages, effort, signal) => {
-  const p = EFFORT_PROFILES[effort];
+  const p = getEffortProfile(effort);
   const contents = messages
     .filter((m) => m.role !== "system")
     .map((m) => {
@@ -550,7 +577,7 @@ const streamGoogle: StreamFn = async (route, messages, effort, signal) => {
 
 /** Cloudflare Workers AI — free daily allowance, SSE stream. */
 const streamCloudflare: StreamFn = async (route, messages, effort, signal) => {
-  const p = EFFORT_PROFILES[effort];
+  const p = getEffortProfile(effort);
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   if (!account) throw new ProviderError("CLOUDFLARE_ACCOUNT_ID missing");
   const res = await fetch(
@@ -608,7 +635,7 @@ const streamCloudflare: StreamFn = async (route, messages, effort, signal) => {
  * work without any extra plumbing.
  */
 const streamOllama: StreamFn = async (route, messages, effort, signal) => {
-  const p = EFFORT_PROFILES[effort];
+  const p = getEffortProfile(effort);
 
   const ollamaMessages = [
     { role: "system", content: systemPrompt(effort) },
@@ -770,6 +797,7 @@ export async function streamChatCompletion(
   effort: EffortLevel = "fast",
   clientSignal?: AbortSignal
 ): Promise<AsyncIterable<string>> {
+  const profile = getEffortProfile(effort);
   const needsVision = messages.some((m) => !!m.image);
   // Probe local Ollama first — free, unlimited routes get priority.
   const installed = await getOllamaModels();
@@ -796,7 +824,7 @@ export async function streamChatCompletion(
     // connection + first chunk. Cleared once the first token arrives.
     let timer: ReturnType<typeof setTimeout> | null = setTimeout(
       () => controller.abort(),
-      EFFORT_PROFILES[effort].timeoutMs
+      profile.timeoutMs
     );
     const onClientAbort = () => controller.abort();
     clientSignal?.addEventListener("abort", onClientAbort);

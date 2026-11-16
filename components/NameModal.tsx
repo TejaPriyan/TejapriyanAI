@@ -19,19 +19,25 @@ export function NameModal({
 }) {
   const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) setName(initialName);
+    if (open) {
+      setName(initialName);
+      setError(null);
+    }
   }, [open, initialName]);
 
   const go = async () => {
     const n = name.trim();
     if (!n || busy) return;
     setBusy(true);
+    setError(null);
     try {
       await onSubmit(n);
     } catch (err) {
       console.error("[NameModal] Submit failed:", err);
+      setError("Could not save your session right now. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -98,6 +104,10 @@ export function NameModal({
               placeholder="Your name"
               className="mt-6 w-full rounded-xl border border-sand-200 bg-white px-4 py-3 text-[15px] outline-none transition focus:border-clay-500 focus:ring-4 focus:ring-clay-500/15 dark:border-sand-700 dark:bg-sand-800"
             />
+
+            {error && (
+              <p className="mt-3 text-center text-xs text-rose-500">{error}</p>
+            )}
 
             <motion.button
               whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}

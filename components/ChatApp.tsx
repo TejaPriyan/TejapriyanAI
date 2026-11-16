@@ -21,6 +21,7 @@ import { Composer } from "./Composer";
 import { NameModal } from "./NameModal";
 import { useTheme } from "./ThemeProvider";
 import { exportChat } from "@/lib/exportChat";
+import { isValidImageDataUrl } from "@/lib/chatValidation";
 import type { ChatSummary, EffortLevel, UiMessage } from "@/lib/types";
 import {
   IconMenu, IconSun, IconMoon, IconDownload, IconHome,
@@ -152,7 +153,7 @@ export default function ChatApp() {
           const r = await fetch("/api/user", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: stored.name, userId: stored.id }),
+            body: JSON.stringify({ name: stored.name }),
             signal: AbortSignal.timeout(2000),
           });
           if (r.ok) {
@@ -268,34 +269,21 @@ export default function ChatApp() {
 
   /* ── identity ── */
   const registerName = useCallback(async (name: string) => {
-    let legacyId: string | undefined;
-    try {
-      const raw = localStorage.getItem(LS_USER);
-      if (raw) legacyId = JSON.parse(raw).id;
-    } catch {}
-
-    try {
-      const res = await fetch("/api/user", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, userId: legacyId }),
-        signal: AbortSignal.timeout(3000),
-      });
-      if (res.ok) {
-        const u = await res.json();
-        if (u?.id) {
-          setUser(u);
-          try { localStorage.setItem(LS_USER, JSON.stringify(u)); } catch {}
-          return;
-        }
-      }
-    } catch (err) {
-      console.warn("[ChatApp] /api/user error, applying client session fallback:", err);
+    const res = await fetch("/api/user", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      throw new Error(`Unable to start session (${res.status})`);
     }
-
-    const fallback = { id: legacyId || `u_${Date.now()}`, name };
-    setUser(fallback);
-    try { localStorage.setItem(LS_USER, JSON.stringify(fallback)); } catch {}
+    const u = await res.json();
+    if (!u?.id) {
+      throw new Error("Invalid session response");
+    }
+    setUser(u);
+    try { localStorage.setItem(LS_USER, JSON.stringify(u)); } catch {}
   }, []);
 
   /* ── chat list (Client-First + Server Sync) ── */
@@ -481,6 +469,11 @@ export default function ChatApp() {
           setUser(null);
           throw new Error("Session expired — please tell me your name again.");
         }
+        const contentType = res.headers.get("content-type") || "";
+        if (!res.ok && !contentType.includes("text/event-stream")) {
+          const errText = await res.text().catch(() => "");
+          throw new Error(errText || `Request failed (${res.status})`);
+        }
         if (!res.body) throw new Error("No stream");
 
         const reader  = res.body.getReader();
@@ -598,7 +591,7 @@ export default function ChatApp() {
         .map((m) => ({
           role: m.role,
           content: m.content,
-          imageData: m.imageData ?? null,
+          imageData: isValidImageDataUrl(m.imageData) ? m.imageData : null,
         }));
       priorTurns.push({ role: "user", content: text, imageData: image ?? null });
 
@@ -619,7 +612,7 @@ export default function ChatApp() {
       .map((m) => ({
         role: m.role,
         content: m.content,
-        imageData: m.imageData ?? null,
+        imageData: isValidImageDataUrl(m.imageData) ? m.imageData : null,
       }));
 
     setMessages((m) => (m[m.length - 1]?.role === "assistant" ? m.slice(0, -1) : m));

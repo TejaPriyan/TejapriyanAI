@@ -123,7 +123,7 @@ describe("API routes, session security, and serverless SQLite handling", () => {
       new NextRequest(`http://localhost/api/chats/${chatId}`, {
         headers: { Cookie: `tp_session=${otherToken}` },
       }),
-      { params: { id: chatId } }
+      { params: Promise.resolve({ id: chatId }) }
     );
     assert.equal(forbiddenGet.status, 403);
 
@@ -131,7 +131,7 @@ describe("API routes, session security, and serverless SQLite handling", () => {
       new NextRequest(`http://localhost/api/chats/${chatId}`, {
         headers: { Cookie: `tp_session=${ownerToken}` },
       }),
-      { params: { id: chatId } }
+      { params: Promise.resolve({ id: chatId }) }
     );
     assert.equal(ownerGet.status, 200);
 
@@ -144,7 +144,7 @@ describe("API routes, session security, and serverless SQLite handling", () => {
         },
         body: JSON.stringify({ title: "Renamed Thread" }),
       }),
-      { params: { id: chatId } }
+      { params: Promise.resolve({ id: chatId }) }
     );
     assert.equal(patchRes.status, 200);
     const patched = await patchRes.json();
@@ -155,7 +155,7 @@ describe("API routes, session security, and serverless SQLite handling", () => {
         method: "DELETE",
         headers: { Cookie: `tp_session=${ownerToken}` },
       }),
-      { params: { id: chatId } }
+      { params: Promise.resolve({ id: chatId }) }
     );
     assert.equal(delRes.status, 200);
   });
@@ -196,7 +196,7 @@ describe("API routes, session security, and serverless SQLite handling", () => {
         new NextRequest("http://localhost/api/chats/abc123", {
           headers: { Cookie: `tp_session=${token}` },
         }),
-        { params: { id: "abc123" } }
+        { params: Promise.resolve({ id: "abc123" }) }
       );
       assert.equal(getRes.status, 503);
 
@@ -209,7 +209,7 @@ describe("API routes, session security, and serverless SQLite handling", () => {
           },
           body: JSON.stringify({ title: "New" }),
         }),
-        { params: { id: "abc123" } }
+        { params: Promise.resolve({ id: "abc123" }) }
       );
       assert.equal(patchRes.status, 503);
 
@@ -218,7 +218,7 @@ describe("API routes, session security, and serverless SQLite handling", () => {
           method: "DELETE",
           headers: { Cookie: `tp_session=${token}` },
         }),
-        { params: { id: "abc123" } }
+        { params: Promise.resolve({ id: "abc123" }) }
       );
       assert.equal(delRes.status, 503);
     } finally {

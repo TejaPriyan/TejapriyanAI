@@ -9,14 +9,15 @@ import { isValidChatId } from "@/lib/chatValidation";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   const userId = getSessionUserId(req);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isValidChatId(params.id)) return NextResponse.json({ error: "Invalid chat id" }, { status: 400 });
+  if (!isValidChatId(id)) return NextResponse.json({ error: "Invalid chat id" }, { status: 400 });
 
   try {
     const chat = await prisma.chat.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: { messages: { orderBy: { createdAt: "asc" } } },
     });
     if (!chat) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -28,10 +29,11 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   }
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   const userId = getSessionUserId(req);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isValidChatId(params.id)) return NextResponse.json({ error: "Invalid chat id" }, { status: 400 });
+  if (!isValidChatId(id)) return NextResponse.json({ error: "Invalid chat id" }, { status: 400 });
 
   const rawBody = await req.json().catch(() => null);
   const rawTitle =
@@ -44,11 +46,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const clean = String(rawTitle).trim().slice(0, 80) || "New chat";
 
   try {
-    const chat = await prisma.chat.findUnique({ where: { id: params.id } });
+    const chat = await prisma.chat.findUnique({ where: { id } });
     if (!chat) return NextResponse.json({ error: "Not found" }, { status: 404 });
     if (chat.userId !== userId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-    const updated = await prisma.chat.update({ where: { id: params.id }, data: { title: clean } });
+    const updated = await prisma.chat.update({ where: { id }, data: { title: clean } });
     return NextResponse.json({ chat: { id: updated.id, title: updated.title } });
   } catch (err) {
     console.error("[/api/chats/:id PATCH] DB update failed:", err);
@@ -56,16 +58,17 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   const userId = getSessionUserId(req);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isValidChatId(params.id)) return NextResponse.json({ error: "Invalid chat id" }, { status: 400 });
+  if (!isValidChatId(id)) return NextResponse.json({ error: "Invalid chat id" }, { status: 400 });
 
   try {
-    const chat = await prisma.chat.findUnique({ where: { id: params.id } });
+    const chat = await prisma.chat.findUnique({ where: { id } });
     if (!chat) return NextResponse.json({ ok: true });
     if (chat.userId !== userId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    await prisma.chat.delete({ where: { id: params.id } });
+    await prisma.chat.delete({ where: { id } });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[/api/chats/:id DELETE] DB delete failed:", err);

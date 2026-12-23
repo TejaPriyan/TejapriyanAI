@@ -37,5 +37,9 @@
     "sharp": "^0.35.4",
     "tailwindcss": "^3.4.19",
     "typescript": "5.6.3"
+  },
+  "overrides": {
+    "katex": ">=0.18.2",
+    "postcss": ">=8.5.23"
   }
 }

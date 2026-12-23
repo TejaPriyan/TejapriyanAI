@@ -1,0 +1,15 @@
+# TejapriyanAI
+
+> Multimodal AI intelligence platform and developer workspace by Teja Priyan, built with Next.js, TypeScript, Prisma, streaming Markdown/KaTeX rendering, and syntax-highlighted code output.
+
+## Live URLs
+- [TejapriyanAI Platform](https://tejapriyan-ai.vercel.app/)
+- [Source Code (GitHub)](https://github.com/TejaPriyan/TejapriyanAI)
+
+## Core Capabilities
+- Streaming multimodal AI chat and engineering workspace
+- Rich technical rendering with GitHub-flavored Markdown, KaTeX math typesetting, and Highlight.js syntax highlighting
+- Built with Next.js 15, React, Prisma, Tailwind CSS, and Framer Motion
+
+## Author
+- Teja Priyan — [GitHub](https://github.com/TejaPriyan)

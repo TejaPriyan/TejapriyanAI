@@ -39,7 +39,7 @@
     "typescript": "5.6.3"
   },
   "overrides": {
-    "katex": ">=0.18.2",
-    "postcss": ">=8.5.23"
+    "katex": "$katex",
+    "postcss": "$postcss"
   }
 }

@@ -41,6 +41,7 @@
   "overrides": {
     "katex": "$katex",
     "postcss": "$postcss",
+    "js-yaml": ">=4.3.3 <5",
     "minimatch": ">=11.0.25"
   }
 }
